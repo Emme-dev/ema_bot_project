@@ -1,0 +1,12 @@
+# Secrets
+.env
+
+# Python / build output
+__pycache__/
+*.pyc
+venv/
+build/
+dist/
+logs/
+_original_backup/
+.qodo/

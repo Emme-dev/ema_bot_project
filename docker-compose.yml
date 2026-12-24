@@ -1,0 +1,22 @@
+services:
+  bot:
+    build: .
+    image: ema-trading-bot
+    container_name: ema-trading-bot
+    platform: linux/amd64          # Wine needs x86-64 (not ARM servers)
+    env_file: .env                 # TELEGRAM_*, MT5_*, VNC_PASSWORD, TZ
+    environment:
+      TZ: ${TZ:-UTC}
+    ports:
+      # noVNC (MT5 screen) on localhost only. On a server, reach it with an
+      # SSH tunnel: ssh -L 6080:localhost:6080 user@server
+      - "127.0.0.1:6080:6080"
+    volumes:
+      - mt5-wine:/home/trader/.wine  # MT5 install, login, settings
+      - bot-logs:/app/logs           # logs/bot.log
+    shm_size: 512m
+    restart: unless-stopped
+
+volumes:
+  mt5-wine:
+  bot-logs:

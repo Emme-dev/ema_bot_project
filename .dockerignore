@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+venv/
+build/
+dist/
+logs/
+_original_backup/
+**/__pycache__/
+*.pyc
+*.spec
+Dockerfile
+docker-compose.yml
+.dockerignore
+.gitignore

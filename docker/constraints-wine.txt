@@ -1,0 +1,7 @@
+# Version caps for the Windows Python running under Wine (Docker only).
+# numpy 2.x wheels call ucrtbase.crealf, which some Wine builds don't implement.
+numpy<2
+pandas<2.3
+# 5.0.6231 is the release known to talk to current terminals under Wine
+# (older 5.0.36 times out on IPC).
+MetaTrader5==5.0.6231

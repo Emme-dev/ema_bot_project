@@ -11,6 +11,8 @@ services:
       # noVNC (MT5 screen) on localhost only. On a server, reach it with an
       # SSH tunnel: ssh -L 6080:localhost:6080 user@server
       - "127.0.0.1:6080:6080"
+      # Dashboard (read-only), also localhost only: http://127.0.0.1:8080
+      - "127.0.0.1:8080:8080"
     volumes:
       - mt5-wine:/home/trader/.wine  # MT5 install, login, settings
       - bot-logs:/app/logs           # logs/bot.log

@@ -87,7 +87,7 @@ RUN sed -i 's/\r$//' /opt/docker/*.sh /opt/docker/*.conf && chmod +x /opt/docker
 COPY --chown=trader:trader . /app
 
 WORKDIR /app
-EXPOSE 6080
+EXPOSE 6080 8080
 VOLUME ["/home/trader/.wine", "/app/logs"]
 
 ENTRYPOINT ["/opt/docker/entrypoint.sh"]

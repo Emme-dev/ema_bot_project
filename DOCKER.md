@@ -37,6 +37,22 @@ The login, Algo Trading setting and MT5 install are stored in the `mt5-wine`
 volume, so they survive restarts and rebuilds. Within ~1 minute the logs show
 `✅ Connected to MT5`.
 
+## Dashboard
+
+Open <http://localhost:8080> for a read-only view of the terminal and the bot's
+performance, refreshed every 5 seconds:
+
+* account balance, equity, margin, and whether automated trading is allowed
+  (by the Algo Trading button and by the broker)
+* cumulative P/L chart, win rate, profit factor, drawdown (bot-only or all trades, 1D to all time)
+* open positions, results per strategy and per symbol, recent closed trades
+* bot status (last scan, paused, latest errors) and the last log lines
+
+It never places or changes orders. MT5 does not keep past trades after a
+terminal restart, so the dashboard saves every deal it sees to `logs/deals.json`
+(in the `bot-logs` volume). Trades closed while the dashboard was not running
+and before the next MT5 restart are not in that file.
+
 ## Everyday commands
 
 ```bash
@@ -55,7 +71,8 @@ Telegram `/shutdown` stops only the bot process; `supervisorctl start bot` or
 * Needs an **x86-64** server (not ARM), ~2 GB RAM free, ~8 GB disk.
 * Install Docker, copy this folder (with your `.env`), run `docker compose up -d --build`.
 * The MT5 screen is bound to the server's localhost on purpose. Reach it via an SSH tunnel:
-  `ssh -L 6080:localhost:6080 user@your-server`, then open <http://localhost:6080/vnc.html>.
+  `ssh -L 6080:localhost:6080 -L 8080:localhost:8080 user@your-server`, then open
+  <http://localhost:6080/vnc.html> (MT5) and <http://localhost:8080> (dashboard).
 * The local login does not move with you: log in once again on the server
   (or set `MT5_LOGIN` / `MT5_PASSWORD` / `MT5_SERVER`).
 

@@ -27,6 +27,7 @@ from trading.session_manager import get_active_session, is_market_open
 PORT = int(os.getenv("DASHBOARD_PORT", "8080"))
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOG_FILE = os.path.join("logs", "bot.log")
+JOURNAL_FILE = os.path.join("logs", "deals.json")
 CACHE_SECONDS = 3
 STALE_SCAN_MINUTES = 20          # the bot scans every 15 min
 
@@ -79,16 +80,53 @@ def _server_now():
     return int(time.time())
 
 
-def _closed_trades():
-    """Group deals by position into closed trades (oldest first)."""
+_DEAL_FIELDS = ("ticket", "position_id", "time", "type", "entry", "symbol", "volume",
+                "price", "profit", "commission", "swap", "fee", "magic", "comment")
+
+
+def _load_journal():
+    try:
+        with open(JOURNAL_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_journal(journal):
+    tmp = JOURNAL_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(journal, f)
+    os.replace(tmp, JOURNAL_FILE)
+
+
+def _account_deals(login):
+    """This account's trade deals: MT5 history merged into the local journal.
+
+    A restarted MT5 terminal does not reload past trade history for the API,
+    so every deal seen is also kept in logs/deals.json (persistent volume).
+    """
+    journal = _load_journal()
     deals = mt5.history_deals_get(datetime(2000, 1, 1), datetime.now() + timedelta(days=2)) or []
-    positions = defaultdict(lambda: {"in": None, "outs": [], "net": 0.0})
+    added = False
     for d in deals:
         if d.type not in (mt5.DEAL_TYPE_BUY, mt5.DEAL_TYPE_SELL):
             continue  # balance, credit, commission rows etc.
-        p = positions[d.position_id]
-        p["net"] += d.profit + d.commission + d.swap + getattr(d, "fee", 0.0)
-        if d.entry == mt5.DEAL_ENTRY_IN:
+        key = f"{login}:{d.ticket}"
+        if key not in journal:
+            journal[key] = dict({f: getattr(d, f, 0) for f in _DEAL_FIELDS}, login=login)
+            added = True
+    if added:
+        _save_journal(journal)
+    return [d for d in journal.values() if d["login"] == login]
+
+
+def _closed_trades(login):
+    """Group deals by position into closed trades (oldest first)."""
+    positions = defaultdict(lambda: {"in": None, "outs": [], "net": 0.0})
+    for d in sorted(_account_deals(login), key=lambda d: (d["time"], d["ticket"])):
+        p = positions[d["position_id"]]
+        p["net"] += d["profit"] + d["commission"] + d["swap"] + d["fee"]
+        if d["entry"] == mt5.DEAL_ENTRY_IN:
             p["in"] = d
         else:
             p["outs"].append(d)
@@ -100,15 +138,15 @@ def _closed_trades():
         opened, last = p["in"], p["outs"][-1]
         trades.append({
             "position": pid,
-            "symbol": opened.symbol,
-            "direction": "BUY" if opened.type == mt5.DEAL_TYPE_BUY else "SELL",
-            "volume": opened.volume,
-            "open_price": opened.price,
-            "close_price": last.price,
-            "open_time": opened.time,
-            "close_time": last.time,
-            "strategy": _strategy_from_comment(opened.comment),
-            "bot": opened.magic == MAGIC_NUMBER,
+            "symbol": opened["symbol"],
+            "direction": "BUY" if opened["type"] == mt5.DEAL_TYPE_BUY else "SELL",
+            "volume": opened["volume"],
+            "open_price": opened["price"],
+            "close_price": last["price"],
+            "open_time": opened["time"],
+            "close_time": last["time"],
+            "strategy": _strategy_from_comment(opened["comment"]),
+            "bot": opened["magic"] == MAGIC_NUMBER,
             "net": round(p["net"], 2),
         })
     trades.sort(key=lambda t: t["close_time"])
@@ -177,7 +215,7 @@ def _bot_status(lines):
     paused_at = last_time(lambda l: "Trading paused" in l)
     resumed_at = last_time(lambda l: "Trading resumed" in l or "Starting Multi-Strategy Bot" in l)
     errors = [l for l in lines if "❌" in l]
-    age = (datetime.now() - last_scan).total_seconds() / 60 if last_scan else None
+    age = max(0.0, (datetime.now() - last_scan).total_seconds() / 60) if last_scan else None
     return {
         "last_scan": last_scan.strftime("%Y-%m-%d %H:%M:%S") if last_scan else None,
         "minutes_since_scan": round(age, 1) if age is not None else None,
@@ -212,7 +250,7 @@ def build_state(days, scope):
             state["error"] = f"MT5 not logged in: {mt5.last_error()}"
             return state
         positions = mt5.positions_get() or []
-        trades = _closed_trades()
+        trades = _closed_trades(acc.login)
         now = _server_now()
 
     state["connected"] = bool(term.connected)
@@ -229,7 +267,7 @@ def build_state(days, scope):
     state["terminal"] = {
         "algo_trading": term.trade_allowed,      # the "Algo Trading" button
         "ping_ms": round(term.ping_last / 1000, 1) if term.ping_last else None,
-        "build": term.build, "company": term.company,
+        "build": term.build, "broker": acc.company,
     }
     state["positions"] = [{
         "ticket": p.ticket, "symbol": p.symbol,

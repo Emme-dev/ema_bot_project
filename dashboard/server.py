@@ -215,6 +215,8 @@ def _bot_status(lines):
     paused_at = last_time(lambda l: "Trading paused" in l)
     resumed_at = last_time(lambda l: "Trading resumed" in l or "Starting Multi-Strategy Bot" in l)
     errors = [l for l in lines if "❌" in l]
+    today = datetime.now().strftime("[%Y-%m-%d")
+    loss_limit = any(l.startswith(today) and "Daily loss limit reached" in l for l in lines)
     age = max(0.0, (datetime.now() - last_scan).total_seconds() / 60) if last_scan else None
     return {
         "last_scan": last_scan.strftime("%Y-%m-%d %H:%M:%S") if last_scan else None,
@@ -222,6 +224,7 @@ def _bot_status(lines):
         "stale": age is None or age > STALE_SCAN_MINUTES,
         "paused": bool(paused_at and (not resumed_at or paused_at > resumed_at)),
         "last_error": errors[-1] if errors else None,
+        "loss_limit_hit": loss_limit,
     }
 
 

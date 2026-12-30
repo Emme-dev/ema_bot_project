@@ -9,6 +9,7 @@ from config.settings import (
 from utils.logger import log_message
 from trading.session_manager import get_active_session
 from trading.symbol_utils import get_pip_size, get_pip_value, normalize_volume, get_filling_mode
+from trading.trade_filters import spread_reasons, risk_reasons, trade_risk
 
 # Global trackers
 daily_stats = defaultdict(int)
@@ -95,8 +96,12 @@ def check_daily_trade_limit():
     return daily_stats['trades_today'] >= MAX_DAILY_TRADES
 
 
-def place_pattern_order(symbol, pattern, balance):
-    """Send a market order based on pattern data. Returns True if filled."""
+def place_pattern_order(symbol, pattern, account):
+    """Send a market order based on pattern data. Returns True if filled.
+
+    `account` is mt5.account_info(). The spread and risk checks run here
+    because they need the final price and lot size.
+    """
     if check_daily_trade_limit():
         log_message("⚠️ Trade limit reached")
         return False
@@ -110,7 +115,7 @@ def place_pattern_order(symbol, pattern, balance):
     direction = pattern["signal"]
     strategy = pattern["strategy"]
     weight = min(pattern["weighted_strength"], 2.0)
-    lot = calculate_position_size(symbol, balance, weight, info)
+    lot = calculate_position_size(symbol, account.balance, weight, info)
     pip = get_pip_size(symbol, info)
     settings = SYMBOL_SETTINGS[symbol]
 
@@ -126,6 +131,12 @@ def place_pattern_order(symbol, pattern, balance):
         order_type = mt5.ORDER_TYPE_SELL
 
     sl, tp = round(sl, info.digits), round(tp, info.digits)
+
+    reasons = (spread_reasons(symbol, info, tick)
+               + risk_reasons(symbol, lot, order_type, price, account, info))
+    if reasons:
+        log_message(f"⚠️ Skipped {symbol} ({strategy}): {', '.join(reasons)}")
+        return False
 
     request = {
         "action": mt5.TRADE_ACTION_DEAL,
@@ -162,11 +173,12 @@ def place_pattern_order(symbol, pattern, balance):
         "sl": sl,
         "tp": tp,
     })
-    msg = (f"✅ {direction.upper()} TRADE EXECUTED\n"
+    msg = (f"✅ {direction.upper()} TRADE EXECUTED: {symbol}\n"
            f"Symbol: {symbol} | Strategy: {strategy}\n"
            f"Pattern: {pattern['type']}\n"
            f"Price: {price:.5f} | SL: {sl:.5f} | TP: {tp:.5f}\n"
-           f"Lot: {lot:.2f} | Strength: {pattern['weighted_strength']:.2f}\n"
+           f"Lot: {lot:.2f} | Risk: {trade_risk(symbol, lot, info) or 0:.2f} {account.currency}"
+           f" | Strength: {pattern['weighted_strength']:.2f}\n"
            f"Session: {get_active_session().title()}\n"
            f"Details: {pattern['details']}")
     log_message(msg, True)

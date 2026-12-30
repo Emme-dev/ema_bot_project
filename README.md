@@ -57,11 +57,30 @@ When a signal is rejected, the log says why: `trend_mismatch`, `session_block` o
 > **Note:** inside-bar and outside-bar signals are detected and logged, but
 > **never traded**. They have no trend rule yet (`trend_allows()` in [main.py](main.py)).
 
-**Safety:**
-- Every hour the bot checks drawdown (equity below balance). It sends a warning at **5%**,
-  and at **10%** it **closes all positions**.
-- Lot size never goes above `MAX_LOT`.
-- The bot only manages positions carrying its own `MAGIC_NUMBER`, so manual trades are never touched.
+**Safety rules** (checked before every order; a blocked trade is logged as
+`Skipped <symbol> (<strategy>): <reason>`):
+
+| Rule | Reason in the log | Default |
+|---|---|---|
+| **Risk guard**: skip the trade if the stop-loss would cost more than a set share of the balance, even at the broker's smallest lot | `risk_too_high`, `insufficient_margin` | 6% |
+| **Daily loss limit**: no new trades for the rest of the day once the account is down this much from the day's starting equity. It survives restarts. | `Daily loss limit reached` | 5% |
+| **Open-position limit**: at most this many bot trades open, and only one per currency (EURUSD and GBPUSD both count as USD) | `max_open_positions`, `currency_exposure (USD)` | 2 open, 1 per currency |
+| **Rollover**: no new trades around the daily rollover, when spreads are widest | `rollover_hours` | 23:00–01:00 server time |
+| **Weekend / holidays**: no new trades on Friday evening or on listed holiday dates | `friday_close`, `holiday` | after 20:00 Fri; 24–25 Dec, 31 Dec–1 Jan |
+| **Closed market**: no price update for 10 minutes | `market_closed` | |
+| **Spread**: skip if the spread is too large a share of the stop-loss distance | `spread_too_wide` | 20% |
+
+Backstops:
+- A Telegram warning when open losses reach **5%** of the balance, sent at most once a day.
+- At **20%**, the bot closes **its own** positions; manual trades are not touched.
+  While a market is closed it doesn't send close orders. It retries quietly every
+  15 minutes and closes the positions when the market reopens.
+- Lot size never goes above `MAX_LOT`, and the bot only manages positions with its own `MAGIC_NUMBER`.
+
+> **Small accounts:** at the smallest lot (0.01), a stop-loss costs about
+> $0.60–$1.00 on forex and gold and $25 on silver. With the 6% risk guard, a
+> balance under about $11 (USDJPY) or $17 (EURUSD, gold) can't trade them. To
+> trade anyway, raise `MAX_RISK_PER_TRADE_PCT`, and accept the larger risk.
 
 ---
 
@@ -173,12 +192,14 @@ Everything is in [config/settings.py](config/settings.py):
 | `TRAIL_TRIGGER_PROFIT` | `50` | Profit in account currency before the stop starts trailing |
 | `MARKET_SESSIONS` | London 08–17, New York 13–22, Tokyo 00–09 | Local clock |
 | `MAGIC_NUMBER` | `123456` | Tags this bot's orders |
+| `MAX_RISK_PER_TRADE_PCT` | `6.0` | Risk guard: skip trades risking more than this % of the balance |
+| `DAILY_LOSS_LIMIT_PCT` | `5.0` | Stop new trades after this % loss in a day |
+| `DRAWDOWN_WARN_PCT` / `DRAWDOWN_EMERGENCY_PCT` | `5.0` / `20.0` | Floating-loss warning / close the bot's positions |
+| `MAX_OPEN_POSITIONS` / `MAX_POSITIONS_PER_CURRENCY` | `2` / `1` | Open-position limits |
+| `NO_NEW_TRADES_SERVER`, `FRIDAY_CUTOFF_SERVER`, `NO_TRADE_DATES` | rollover, Fri 20:00, holidays | Time filter (**server** time, as MT5 shows it) |
+| `MAX_SPREAD_TO_SL` | `0.20` | Spread filter |
 
 Restart the bot after changing settings. In Docker, run `docker compose up -d --build`.
-
-> **Small accounts:** if the risk-based lot is below the broker's minimum lot,
-> the bot uses the minimum. On a very small balance that can risk much more
-> than `RISK_PERCENT` per trade.
 
 ---
 
@@ -191,7 +212,11 @@ Restart the bot after changing settings. In Docker, run `docker compose up -d --
 | `10027 AutoTrading disabled by client` | Turn on the **Algo Trading** button in MT5. |
 | `10019 no money` | Not enough free margin for the order. |
 | `Invalid account` (MT5 log) | Wrong login or server name, or the account is inactive. |
-| `Skipped … trend_mismatch / weak_signal / session_block` | Normal: a filter rejected the signal. |
+| `Skipped … trend_mismatch / weak_signal / session_block` | Normal: a strategy filter rejected the signal. |
+| `Skipped … risk_too_high` | The smallest lot risks too much for this balance (see *Small accounts*). |
+| `Skipped … currency_exposure / max_open_positions` | Normal: the open-position limit. |
+| `Skipped … rollover_hours / friday_close / holiday / market_closed / spread_too_wide` | Normal: the time or spread filter. |
+| `Daily loss limit reached` | No new trades until tomorrow. |
 | `Telegram error: ConnectTimeout` | No internet access to Telegram. Trading continues without it. |
 
 Logs: `logs/bot.log` locally, or `docker compose logs -f bot` in Docker.

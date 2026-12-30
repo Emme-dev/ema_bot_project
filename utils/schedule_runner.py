@@ -12,7 +12,7 @@ def setup_schedules(trading_job, stats_job):
     """Define all recurring tasks here."""
     schedule.every(15).minutes.do(trading_job)
     schedule.every(1).hours.do(stats_job)
-    schedule.every(1).hours.do(monitor_drawdown)
+    schedule.every(15).minutes.do(monitor_drawdown)
     # Reset the REAL counter used by the order manager (was a throwaway {} before)
     schedule.every().day.at("00:01").do(reset_daily_stats, daily_stats)
 

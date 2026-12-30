@@ -51,6 +51,32 @@ DEVIATION = 20              # max slippage in points
 TRAIL_TRIGGER_PROFIT = 50   # account-currency profit before trailing the SL
 BARS_TO_FETCH = 50
 
+# === RISK GUARD ===
+# If even the broker's smallest lot would risk more than this % of the balance
+# (e.g. silver on a small account), the trade is skipped instead of oversized.
+MAX_RISK_PER_TRADE_PCT = 6.0
+
+# === DAILY LOSS LIMIT / DRAWDOWN ===
+# Stop opening new trades for the rest of the day once the account is down
+# this % from the day's starting equity (open positions keep their SL/TP).
+DAILY_LOSS_LIMIT_PCT = 5.0
+DRAWDOWN_WARN_PCT = 5.0        # one Telegram warning per day on floating loss
+DRAWDOWN_EMERGENCY_PCT = 20.0  # last resort: close the bot's own positions
+
+# === CORRELATION LIMIT ===
+MAX_OPEN_POSITIONS = 2             # bot positions open at the same time
+MAX_POSITIONS_PER_CURRENCY = 1     # e.g. only one open trade involving USD
+
+# === TIME / SPREAD FILTERS (trade-server time, the time MT5 shows) ===
+NO_NEW_TRADES_SERVER = [           # daily rollover: wide spreads
+    (dt_time(23, 0), dt_time(23, 59, 59)),
+    (dt_time(0, 0), dt_time(1, 0)),
+]
+FRIDAY_CUTOFF_SERVER = dt_time(20, 0)  # no new trades into the weekend gap
+NO_TRADE_DATES = ["12-24", "12-25", "12-31", "01-01"]  # MM-DD: holidays / early closes
+MAX_SPREAD_TO_SL = 0.20            # skip if spread > 20% of the stop-loss distance
+STALE_TICK_SECONDS = 600           # no price for 10 min = that market is closed
+
 # === STRATEGY WEIGHTS ===
 STRATEGY_WEIGHTS = {
     "pin_bar": 1.0,

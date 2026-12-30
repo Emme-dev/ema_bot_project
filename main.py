@@ -14,7 +14,9 @@ from strategies.base import analyze_price_action_patterns
 from trading.order_manager import (
     manage_existing_positions, place_pattern_order, daily_stats, check_daily_trade_limit,
 )
+from trading.risk_manager import daily_loss_limit_hit
 from trading.session_manager import is_market_open, get_active_session, reset_daily_stats
+from trading.trade_filters import server_now, time_reasons, correlation_reasons
 from utils import telegram_control  # read telegram_control.BOT_ACTIVE live
 from utils.logger import log_message
 from utils.schedule_runner import run_forever
@@ -74,8 +76,11 @@ def run_trading_session():
     if account_info is None:
         log_message(f"❌ MT5 disconnected: {mt5.last_error()}", True)
         return
-    balance = account_info.balance
+    if daily_loss_limit_hit(account_info):
+        log_message("🛑 Daily loss limit reached - no new trades today")
+        return
     session = get_active_session()
+    now_server = server_now()
 
     trades_executed = 0
     signals_found = 0
@@ -115,7 +120,13 @@ def run_trading_session():
                 log_message(f"⚠️ Skipped {symbol} ({best['strategy']}): {', '.join(reasons)}")
                 continue
 
-            if place_pattern_order(symbol, chosen, balance):
+            # When / how much: time of day, closed market, open-position limits
+            blocked = time_reasons(symbol, now_server) + correlation_reasons(symbol)
+            if blocked:
+                log_message(f"⚠️ Skipped {symbol} ({chosen['strategy']}): {', '.join(blocked)}")
+                continue
+
+            if place_pattern_order(symbol, chosen, mt5.account_info() or account_info):
                 trades_executed += 1
                 _last_signal_bar[symbol] = bar_time
 

@@ -192,6 +192,8 @@ function render(s) {
     "Orders are rejected with 10026 “AutoTrading disabled by server”. Ask the broker to enable EA/API trading."]);
   if (t && !t.algo_trading) alerts.push(["critical", "Algo Trading is switched off in MT5",
     "Turn on the Algo Trading button in the terminal (VNC page)."]);
+  if (b.loss_limit_hit) alerts.push(["critical", "Daily loss limit reached",
+    "No new trades until tomorrow. Open positions keep their stop-loss and take-profit."]);
   if (b.paused) alerts.push(["warning", "Trading paused from Telegram", "Send /resume to continue."]);
   else if (b.stale && s.market_open) alerts.push(["warning", "No scan recently",
     b.last_scan ? `Last scan ${b.minutes_since_scan} min ago (${b.last_scan}). The bot normally scans every 15 min.` : "No scan found in the log yet."]);

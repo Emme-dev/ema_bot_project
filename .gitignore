@@ -10,3 +10,4 @@ dist/
 logs/
 _original_backup/
 .qodo/
+backtest_data/

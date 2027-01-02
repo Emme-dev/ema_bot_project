@@ -2,6 +2,8 @@ import time
 
 import schedule
 
+from ai import live as ai_live
+from config.settings import AI_FILTER_MODE, AI_RETRAIN_WEEKDAY
 from trading.order_manager import daily_stats
 from trading.risk_manager import monitor_drawdown
 from trading.session_manager import reset_daily_stats
@@ -15,6 +17,9 @@ def setup_schedules(trading_job, stats_job):
     schedule.every(15).minutes.do(monitor_drawdown)
     # Reset the REAL counter used by the order manager (was a throwaway {} before)
     schedule.every().day.at("00:01").do(reset_daily_stats, daily_stats)
+    # The AI filter learns from the bot's own closed trades (weekend: market closed)
+    if AI_FILTER_MODE != "off":
+        getattr(schedule.every(), AI_RETRAIN_WEEKDAY).at("12:00").do(ai_live.retrain)
 
 
 def run_forever(trading_job, stats_job, stop_event=None):

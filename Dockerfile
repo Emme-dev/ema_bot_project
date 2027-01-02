@@ -88,6 +88,6 @@ COPY --chown=trader:trader . /app
 
 WORKDIR /app
 EXPOSE 6080 8080
-VOLUME ["/home/trader/.wine", "/app/logs"]
+VOLUME ["/home/trader/.wine", "/app/logs", "/app/backtest_data"]
 
 ENTRYPOINT ["/opt/docker/entrypoint.sh"]

@@ -1,12 +1,12 @@
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import MetaTrader5 as mt5
 
 from config.settings import (
-    SYMBOLS, MAX_DAILY_TRADES, MIN_SIGNAL_STRENGTH,
+    SYMBOLS, MAX_DAILY_TRADES, SIGNAL_TIMEFRAME, FRESH_SIGNAL_MINUTES,
     MT5_PATH, MT5_LOGIN, MT5_PASSWORD, MT5_SERVER, MT5_INIT_RETRIES,
 )
 from data.market_data_handler import get_multi_timeframe_data, analyze_multi_timeframe_trend
@@ -15,47 +15,16 @@ from trading.order_manager import (
     manage_existing_positions, place_pattern_order, daily_stats, check_daily_trade_limit,
 )
 from trading.risk_manager import daily_loss_limit_hit
+from trading.signal_engine import choose_pattern
 from trading.session_manager import is_market_open, get_active_session, reset_daily_stats
 from trading.trade_filters import server_now, time_reasons, correlation_reasons
 from utils import telegram_control  # read telegram_control.BOT_ACTIVE live
 from utils.logger import log_message
 from utils.schedule_runner import run_forever
 
-REVERSAL_STRATEGIES = {"pin_bar", "doji_reversal"}        # trade AGAINST the H1 trend
-CONTINUATION_STRATEGIES = {"engulfing", "breakout"}       # trade WITH (or neutral) H1 trend
-
-# symbol -> time of the H1 bar we last acted on (prevents re-trading the same signal)
+# symbol -> time of the candle we last traded (prevents re-trading the same signal)
 _last_signal_bar = {}
-
-
-def trend_allows(pattern, h1_trend):
-    direction = pattern["signal"]
-    if pattern["strategy"] in REVERSAL_STRATEGIES:
-        return (direction == "buy" and h1_trend == "bearish") or \
-               (direction == "sell" and h1_trend == "bullish")
-    if pattern["strategy"] in CONTINUATION_STRATEGIES:
-        return (direction == "buy" and h1_trend in ("bullish", "neutral")) or \
-               (direction == "sell" and h1_trend in ("bearish", "neutral"))
-    return False  # inside_bar / outside_bar have no trend rule yet
-
-
-def session_allows(symbol, session):
-    if any(x in symbol for x in ("GBP", "EUR")):
-        return session in ("london", "new_york")
-    if "JPY" in symbol:
-        return session in ("tokyo", "london")
-    return True
-
-
-def rejection_reasons(pattern, h1_trend, symbol, session):
-    reasons = []
-    if not trend_allows(pattern, h1_trend):
-        reasons.append("trend_mismatch")
-    if not session_allows(symbol, session):
-        reasons.append("session_block")
-    if pattern["weighted_strength"] < MIN_SIGNAL_STRENGTH:
-        reasons.append("weak_signal")
-    return reasons
+TIMEFRAME_LENGTH = {"H1": timedelta(hours=1), "H4": timedelta(hours=4)}[SIGNAL_TIMEFRAME]
 
 
 def run_trading_session():
@@ -98,26 +67,25 @@ def run_trading_session():
             if not data:
                 continue
 
-            bar_time = data["H1"]["time"].iloc[-1]
+            candles = data[SIGNAL_TIMEFRAME]
+            bar_time = candles["time"].iloc[-1]
             if _last_signal_bar.get(symbol) == bar_time:
-                continue  # already traded this closed H1 candle
+                continue  # already traded this closed candle
+            if now_server is not None and \
+                    now_server - (bar_time + TIMEFRAME_LENGTH) > timedelta(minutes=FRESH_SIGNAL_MINUTES):
+                continue  # this candle closed a while ago; wait for the next one
 
-            h1_trend = analyze_multi_timeframe_trend(data).get("H1", "neutral")
+            trend = analyze_multi_timeframe_trend(data).get(SIGNAL_TIMEFRAME, "neutral")
 
-            patterns = analyze_price_action_patterns(data["H1"], symbol)
+            patterns = analyze_price_action_patterns(candles, symbol)
             if not patterns:
                 continue
             signals_found += 1
 
             # Take the strongest pattern that passes all filters, not only patterns[0]
-            chosen = next(
-                (p for p in patterns if not rejection_reasons(p, h1_trend, symbol, session)),
-                None,
-            )
+            chosen, reasons = choose_pattern(patterns, trend, symbol, session)
             if chosen is None:
-                best = patterns[0]
-                reasons = rejection_reasons(best, h1_trend, symbol, session)
-                log_message(f"⚠️ Skipped {symbol} ({best['strategy']}): {', '.join(reasons)}")
+                log_message(f"⚠️ Skipped {symbol} ({patterns[0]['strategy']}): {', '.join(reasons)}")
                 continue
 
             # When / how much: time of day, closed market, open-position limits
@@ -126,7 +94,8 @@ def run_trading_session():
                 log_message(f"⚠️ Skipped {symbol} ({chosen['strategy']}): {', '.join(blocked)}")
                 continue
 
-            if place_pattern_order(symbol, chosen, mt5.account_info() or account_info):
+            if place_pattern_order(symbol, chosen, mt5.account_info() or account_info, candles,
+                                   session=session, trend=trend):
                 trades_executed += 1
                 _last_signal_bar[symbol] = bar_time
 

@@ -13,3 +13,4 @@ Dockerfile
 docker-compose.yml
 .dockerignore
 .gitignore
+backtest_data/

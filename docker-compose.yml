@@ -16,9 +16,11 @@ services:
     volumes:
       - mt5-wine:/home/trader/.wine  # MT5 install, login, settings
       - bot-logs:/app/logs           # logs/bot.log
+      - backtest-data:/app/backtest_data  # backtester history + results
     shm_size: 512m
     restart: unless-stopped
 
 volumes:
   mt5-wine:
   bot-logs:
+  backtest-data:

@@ -1,7 +1,7 @@
 # Multi-Strategy MT5 Trading Bot
 
 An automated trading bot for **MetaTrader 5**. It looks for price-action
-candlestick patterns on the H1 chart, filters them by trend, trading
+candlestick patterns on the H4 chart (`SIGNAL_TIMEFRAME`), filters them by trend, trading
 session and signal strength, and places orders sized to your risk setting
 with stop-loss and take-profit. A **Telegram** bot lets you control it, and a
 **web dashboard** shows the account, the bot's results and its log.
@@ -26,20 +26,23 @@ Every **15 minutes** (and once at startup) the bot:
 3. **Checks each symbol** in `SYMBOL_SETTINGS`, skipping symbols that already
    have an open position:
    - fetches closed M15 / H1 / H4 candles
-   - reads the **H1 trend** from higher highs and lows over the last 20 bars
-   - finds candlestick patterns on H1 and keeps the strongest one that passes
+   - takes the newest closed candle of `SIGNAL_TIMEFRAME` (H4), but only
+     within `FRESH_SIGNAL_MINUTES` (30) of its close, so a candle is not
+     retried hours later
+   - reads the **trend** from higher highs and lows over the last 20 candles
+   - finds candlestick patterns and keeps the strongest one that passes
      every filter below
-4. **Places a market order** with SL/TP from `SYMBOL_SETTINGS`, sized to risk
+4. **Places a market order** with ATR-based SL/TP (see `STOP_MODE`), sized to risk
    `RISK_PERCENT` of the balance, and sends a Telegram message.
 
 **Filters a signal must pass:**
 
 | Filter | Rule |
 |---|---|
-| Trend | **Reversal** patterns (pin bar, doji) trade *against* the H1 trend. **Continuation** patterns (engulfing, breakout) trade *with* it, or when the trend is neutral. |
+| Trend | **Reversal** patterns (pin bar, doji) trade *against* the trend. **Continuation** patterns (engulfing, breakout) trade *with* it, or when the trend is neutral. |
 | Session | EUR/GBP pairs trade only in London or New York; JPY pairs only in Tokyo or London; everything else at any time. |
 | Strength | Pattern strength × strategy weight must be at least `MIN_SIGNAL_STRENGTH`. |
-| Limits | At most `MAX_DAILY_TRADES` per day, one position per symbol, and the same H1 candle is never traded twice. |
+| Limits | At most `MAX_DAILY_TRADES` per day, one position per symbol, and the same candle is never traded twice. |
 
 When a signal is rejected, the log says why: `trend_mismatch`, `session_block` or `weak_signal`.
 
@@ -53,6 +56,7 @@ When a signal is rejected, the log says why: `trend_mismatch`, `session_block` o
 | Doji reversal | bullish / bearish doji | 0.9 |
 | Inside bar | inside bar | 0.8 |
 | Outside bar | outside bar | 1.1 |
+| **EMA pullback** | in a trend (EMA 50 above EMA 200 and rising, or the mirror image), price dips to the EMA 20, then a candle closes back in the trend direction | 1.0 |
 
 > **Note:** inside-bar and outside-bar signals are detected and logged, but
 > **never traded**. They have no trend rule yet (`trend_allows()` in [main.py](main.py)).
@@ -101,6 +105,10 @@ utils/
   schedule_runner.py       15-min scans, hourly stats, daily reset
   telegram_control.py      Telegram commands
 dashboard/                 read-only web dashboard (port 8080)
+backtest/                  backtester: fetch_data.py (download history), engine.py, run.py
+trading/signal_engine.py   decision rules + stop calculation shared by live bot and backtester
+trading/trade_filters.py   time, spread, open-position and risk checks
+ai/                        local learning trade filter: features, model, train, live scoring
 docker/, Dockerfile, docker-compose.yml   container setup (see DOCKER.md)
 telegram_test.py           checks your Telegram token / chat id
 ```
@@ -163,6 +171,125 @@ your trades in `logs/deals.json`, because MT5 forgets past trades after a restar
 
 ---
 
+## Backtesting
+
+The backtester replays past price history through **the same code the live
+bot uses**: the pattern detectors, trend, session and strength rules, stop-loss
+and take-profit calculation, lot sizing, risk guard, time and spread filters,
+open-position limits, daily trade cap and daily loss limit. It answers *"would
+this have made money?"* in minutes instead of weeks of live trading.
+
+In Docker:
+
+```bash
+# 1. Download history from MT5 once: 2 years of H1 + M15, and H4 back to 2018
+#    (Exness keeps H4 about 8.5 years back; a few minutes)
+docker exec -u trader ema-trading-bot /opt/docker/backtest.sh fetch --days 730 --h4-days 3200
+
+# 2. Run it
+docker exec -u trader ema-trading-bot /opt/docker/backtest.sh run --stops both
+docker exec -u trader ema-trading-bot /opt/docker/backtest.sh run --balance 16.82   # your account size
+docker exec -u trader ema-trading-bot /opt/docker/backtest.sh run --days 90 --symbols EURUSDm,GBPUSDm
+
+# 3. Compare settings: every combination of timeframe, stop size and take-profit,
+#    tuned on one period (--end) and checked on another (--start)
+docker exec -u trader ema-trading-bot /opt/docker/backtest.sh run --stops atr \
+    --timeframe H1,H4 --sl-mult 1,1.5,2 --rr 1.5,2 --end 2025-12-30
+```
+
+`--timeframe H4` uses the downloaded H4 history when it reaches further back
+than H1; otherwise it builds H4 candles from H1 (they are identical where both
+exist). A grid prints one comparison table and saves it as
+`backtest_data/results/grid-*.csv`.
+
+Limits of the older H4 years (before the H1/M15 download starts):
+- Exness recorded no spread before 2021, so those candles are given each
+  symbol's typical spread.
+- There are no M15 candles, so when one H4 candle touches both the stop and
+  the target the backtest counts a loss (the careful guess). Each trade's
+  `exit_check` column says `bar`, `m15` or `unresolved`; AI training leaves
+  the unresolved ones out.
+
+On Windows without Docker: `python -m backtest.fetch_data` and `python -m backtest.run`.
+
+The report shows, overall and per strategy and symbol:
+- **win%**: share of trades that won.
+- **PF** (profit factor): money won ÷ money lost. Above 1.0 means profitable.
+- **exp R**: the average result per trade in units of risk. +0.2 means each trade
+  earned 20% of what it risked, on average.
+- **spread R**: the average spread paid per trade, in the same units.
+  exp R + spread R is the result before costs.
+- **maxDD%**: the worst fall from a peak.
+
+It also lists why signals were not traded. Every simulated trade, with the
+conditions at the time, is saved to `backtest_data/results/.../trades.csv`.
+
+**How it simulates:**
+- A signal on a closed candle fills at the next candle's open, with the recorded spread.
+- When one candle touches both the stop-loss and the take-profit, the 15-minute
+  candles inside it decide which came first (a loss when there are none).
+- It does not model slippage beyond the spread, swap, the trailing stop, or
+  changes in tick value over time. Treat results as a fair comparison between
+  settings, not an exact forecast.
+
+**Avoid fooling yourself:** if you pick settings or symbols because they looked
+best on this year's data, test them again on a period you did not tune on.
+
+---
+
+## AI trade filter
+
+A small learning model that estimates each trade's chance of winning. It runs
+**locally and for free**: plain numpy, no cloud service, no paid API.
+
+- **Inputs** (`ai/features.py`): about 20 facts about the signal at the time,
+  such as strategy, trend agreement, distance from the EMAs, RSI, ADX,
+  volatility, momentum, candle shape, spread versus stop, session and hour.
+  The live bot and the backtester compute them with the same code.
+- **Model** (`ai/model.py`): logistic regression. Its strength of
+  regularisation is chosen automatically by walk-forward validation.
+- **Output**: win probability p and expected result `p × RR − (1 − p)` in R.
+- **Learning over time**: every trade the bot scores is saved to
+  `logs/ai_journal.csv`. Every Sunday at 12:00 the bot retrains on the
+  backtest data plus its own closed live trades.
+
+`AI_FILTER_MODE` in `config/settings.py`:
+
+| Mode | Effect |
+|---|---|
+| `off` | Not used. |
+| `shadow` (default) | Scores and logs every trade, shows the score in the Telegram message, blocks nothing. |
+| `on` | Skips trades whose predicted edge is below `AI_MIN_EDGE` (R). |
+
+Train and test it:
+
+```bash
+# 1. Training data: every signal the strategy rules accept, no filters/cap
+docker exec -u trader ema-trading-bot /opt/docker/backtest.sh run --stops atr --dataset
+# 2. Learn before the split date, test on the unseen part after it, save models
+docker exec -u trader ema-trading-bot /opt/docker/backtest.sh train --split 2024-07-01
+# 3. Full backtest of the later period with the early-only model as a filter
+docker exec -u trader ema-trading-bot /opt/docker/backtest.sh run --stops atr \
+    --start 2024-07-01 --ai-model backtest_data/ai/model-until-2024-07-01.json
+```
+
+Only switch to `on` once the **tested-on-unseen** part shows an AUC clearly
+above 0.5 and the trades it takes clearly beat the ones it skips. Results so far:
+
+| Date | Data | AUC on unseen data | Verdict |
+|---|---|---|---|
+| Dec 2026 | 1,578 H4 trades (2025–2026), tested on 2026 | 0.51 | no reliable pattern |
+| Jan 2027 | 4,873 H4 trades (Sep 2021–2026), tested on Jul 2024–2026 | 0.50 | no reliable pattern; the validation picks the strongest regularisation, i.e. "every trade has about the same 32% chance" |
+
+So it stays in `shadow`. The current model scores trades between about
+−0.24R and +0.08R (median −0.04R), so the Telegram line reads "skip (shadow)"
+on about 5 trades in 6. That reflects the strategies' overall slightly
+negative average, not a real warning about that particular trade.
+More data alone did not help; a new pattern would have to come from different
+inputs (news, higher-timeframe context) or from different strategies.
+
+---
+
 ## Telegram commands
 
 | Command | What it does |
@@ -192,6 +319,12 @@ Everything is in [config/settings.py](config/settings.py):
 | `TRAIL_TRIGGER_PROFIT` | `50` | Profit in account currency before the stop starts trailing |
 | `MARKET_SESSIONS` | London 08–17, New York 13–22, Tokyo 00–09 | Local clock |
 | `MAGIC_NUMBER` | `123456` | Tags this bot's orders |
+| `ENABLED_STRATEGIES` | all | Strategies the bot may trade |
+| `EMA_FAST` / `EMA_MID` / `EMA_SLOW` | 20 / 50 / 200 | EMA pullback periods |
+| `SIGNAL_TIMEFRAME` | `H4` | Chart the patterns, trend and ATR stops use (`H1` or `H4`). H4 lost about 0.1R less per trade than H1 in both backtest years |
+| `FRESH_SIGNAL_MINUTES` | `30` | A candle is only traded in the scans this soon after it closes |
+| `BARS_TO_FETCH` | `300` | Candles read per timeframe per scan (the EMA 200 needs a long history) |
+| `STOP_MODE` | `atr` | `fixed`: sl/tp pips from `SYMBOL_SETTINGS`; `atr`: SL = `ATR_SL_MULT` (1.5) × ATR(14) on `SIGNAL_TIMEFRAME`, TP = `REWARD_RISK` (2) × SL |
 | `MAX_RISK_PER_TRADE_PCT` | `6.0` | Risk guard: skip trades risking more than this % of the balance |
 | `DAILY_LOSS_LIMIT_PCT` | `5.0` | Stop new trades after this % loss in a day |
 | `DRAWDOWN_WARN_PCT` / `DRAWDOWN_EMERGENCY_PCT` | `5.0` / `20.0` | Floating-loss warning / close the bot's positions |

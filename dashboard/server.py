@@ -39,6 +39,7 @@ PATTERN_TO_STRATEGY = {
     "inside_bar_bullish": "inside_bar", "inside_bar_bearish": "inside_bar",
     "outside_bar_bullish": "outside_bar", "outside_bar_bearish": "outside_bar",
     "hammer": "pin_bar", "shooting_star": "pin_bar",
+    "ema_pullback_bullish": "ema_pullback", "ema_pullback_bearish": "ema_pullback",
 }
 
 _mt5_lock = threading.Lock()     # the MT5 library is not documented as thread-safe

@@ -49,7 +49,36 @@ MIN_SIGNAL_STRENGTH = 1.0   # weighted strength needed to trade
 MAGIC_NUMBER = 123456       # identifies this bot's orders
 DEVIATION = 20              # max slippage in points
 TRAIL_TRIGGER_PROFIT = 50   # account-currency profit before trailing the SL
-BARS_TO_FETCH = 50
+BARS_TO_FETCH = 300         # candles per timeframe per scan (EMA 200 needs a long history)
+
+# === SIGNAL TIMEFRAME ===
+# Candles the patterns, trend and ATR stops are read from ("H1" or "H4").
+# Backtest 2025-2026: on H4 the same strategies lost ~0.1R less per trade than
+# on H1 in both years (about break-even), with far smaller drawdowns.
+SIGNAL_TIMEFRAME = "H4"
+# A candle is traded only in the scans right after it closes (as in the
+# backtest), not retried hours later when conditions have changed.
+FRESH_SIGNAL_MINUTES = 30
+
+# === AI TRADE FILTER (local, free: ai/) ===
+# A win-probability model trained on backtest + the bot's own live trades.
+# "off":    not used.
+# "shadow": every trade is scored and logged to logs/ai_journal.csv, but the
+#           model blocks nothing (to measure it live before trusting it).
+# "on":     trades the model rates below AI_MIN_EDGE are skipped.
+AI_FILTER_MODE = "shadow"
+AI_MIN_EDGE = 0.0           # minimum predicted expected result per trade, in R
+AI_MODEL_PATH = "backtest_data/ai/model.json"
+AI_RETRAIN_WEEKDAY = "sunday"   # weekly retrain with the newest live trades
+
+# === STOP-LOSS / TAKE-PROFIT ===
+# "fixed": sl/tp pips from SYMBOL_SETTINGS.
+# "atr":   SL = ATR_SL_MULT x ATR(ATR_PERIOD) on SIGNAL_TIMEFRAME, TP = REWARD_RISK x SL,
+#          so stops follow each market's real volatility.
+STOP_MODE = "atr"  # backtest 2026: PF 0.93 vs 0.78 for fixed
+ATR_PERIOD = 14
+ATR_SL_MULT = 1.5   # 1.0-2.0 and TP 1.5-2x tested 2025-2026: no setting was
+REWARD_RISK = 2.0   # reliably better (best of year 1 lost in year 2)
 
 # === RISK GUARD ===
 # If even the broker's smallest lot would risk more than this % of the balance
@@ -84,8 +113,20 @@ STRATEGY_WEIGHTS = {
     "inside_bar": 0.8,
     "outside_bar": 1.1,
     "doji_reversal": 0.9,
-    "breakout": 1.3
+    "breakout": 1.3,
+    "ema_pullback": 1.0,
 }
+
+# Strategies the bot may trade (the backtester can override this with --strategies).
+# ema_pullback is built and backtestable but left out: over 2024-2026 it lost
+# (PF 0.89, same in both years) and adding it made the combined result worse.
+# Add "ema_pullback" here to trade it.
+ENABLED_STRATEGIES = ["pin_bar", "engulfing", "inside_bar", "outside_bar", "doji_reversal", "breakout"]
+
+# === EMA PULLBACK ===
+EMA_FAST, EMA_MID, EMA_SLOW = 20, 50, 200
+EMA_PULLBACK_LOOKBACK = 3       # candles in which price must have touched the EMA 20
+EMA_MAX_EXTENSION_ATR = 1.0     # skip if the close is more than 1 ATR past the EMA 20
 
 # === CANDLE FILTER SETTINGS ===
 MIN_CANDLE_SIZE = 0.0005

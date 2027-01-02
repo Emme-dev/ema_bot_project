@@ -12,9 +12,9 @@ BLACKOUT_PERIODS = [
 ]
 
 
-def is_market_open():
-    """Determine whether the market is open and not in blackout."""
-    now = datetime.now()
+def is_market_open(now=None):
+    """Weekday and not in a news blackout. `now` is local time (default: the clock)."""
+    now = now or datetime.now()
 
     if now.weekday() >= 5:
         return False  # Weekend
@@ -23,11 +23,11 @@ def is_market_open():
     return not any(start <= current_time <= end for start, end in BLACKOUT_PERIODS)
 
 
-def get_active_session():
-    """Returns the currently active session (first match wins on overlaps)."""
-    now = datetime.now().time()
+def get_active_session(now=None):
+    """Active session at local time `now` (first match wins on overlaps)."""
+    t = (now or datetime.now()).time()
     for session, period in MARKET_SESSIONS.items():
-        if period["start"] <= now <= period["end"]:
+        if period["start"] <= t <= period["end"]:
             return session
     return "off_hours"
 

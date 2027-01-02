@@ -20,7 +20,8 @@ if [ -z "${VNC_PASSWORD:-}" ]; then
     echo "=================================================="
 fi
 x11vnc -storepasswd "${VNC_PASSWORD}" /home/trader/.vnc/passwd >/dev/null
-chown -R trader:trader /home/trader/.vnc /app/logs
+mkdir -p /app/backtest_data
+chown -R trader:trader /home/trader/.vnc /app/logs /app/backtest_data
 # Named volumes are created as root on some hosts
 chown trader:trader /home/trader/.wine 2>/dev/null || true
 

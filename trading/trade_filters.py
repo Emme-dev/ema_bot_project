@@ -8,11 +8,10 @@ from datetime import datetime, timezone
 import MetaTrader5 as mt5
 
 from config.settings import (
-    SYMBOLS, SYMBOL_SETTINGS, MAGIC_NUMBER, MAX_RISK_PER_TRADE_PCT,
+    SYMBOLS, MAGIC_NUMBER, MAX_RISK_PER_TRADE_PCT,
     MAX_OPEN_POSITIONS, MAX_POSITIONS_PER_CURRENCY, NO_NEW_TRADES_SERVER,
     FRIDAY_CUTOFF_SERVER, NO_TRADE_DATES, MAX_SPREAD_TO_SL, STALE_TICK_SECONDS,
 )
-from trading.symbol_utils import get_pip_size, get_pip_value
 
 
 # ------------------------------------------------------------------ time
@@ -28,8 +27,8 @@ def server_now():
     return datetime.fromtimestamp(max(times), tz=timezone.utc).replace(tzinfo=None)
 
 
-def time_reasons(symbol, now_server):
-    """Rollover hours, Friday evening, holidays and closed markets."""
+def clock_reasons(now_server):
+    """Rollover hours, Friday evening and holidays, at trade-server time."""
     if now_server is None:
         return ["no_server_time"]
     reasons = []
@@ -40,7 +39,14 @@ def time_reasons(symbol, now_server):
         reasons.append("friday_close")
     if now_server.strftime("%m-%d") in NO_TRADE_DATES:
         reasons.append("holiday")
+    return reasons
 
+
+def time_reasons(symbol, now_server):
+    """Clock rules plus a live check that this symbol's market is open."""
+    reasons = clock_reasons(now_server)
+    if now_server is None:
+        return reasons
     tick = mt5.symbol_info_tick(symbol)
     if not tick or (now_server - datetime.fromtimestamp(tick.time, tz=timezone.utc)
                     .replace(tzinfo=None)).total_seconds() > STALE_TICK_SECONDS:
@@ -48,13 +54,8 @@ def time_reasons(symbol, now_server):
     return reasons
 
 
-def spread_reasons(symbol, info=None, tick=None):
-    info = info or mt5.symbol_info(symbol)
-    tick = tick or mt5.symbol_info_tick(symbol)
-    if not info or not tick:
-        return ["no_price"]
-    sl_distance = SYMBOL_SETTINGS[symbol]["sl"] * get_pip_size(symbol, info)
-    spread = tick.ask - tick.bid
+def spread_reasons(sl_distance, spread):
+    """Skip when the spread eats too much of the stop-loss distance."""
     if sl_distance > 0 and spread > MAX_SPREAD_TO_SL * sl_distance:
         return [f"spread_too_wide ({spread / sl_distance:.0%} of SL)"]
     return []
@@ -88,26 +89,28 @@ def correlation_reasons(symbol):
 
 
 # ------------------------------------------------------------------ risk
-def trade_risk(symbol, lot, info=None):
+def trade_risk(symbol, lot, sl_distance, info=None):
     """Account-currency loss if the stop-loss is hit at this lot size."""
     info = info or mt5.symbol_info(symbol)
-    pip_value = get_pip_value(symbol, info) if info else None
-    if not pip_value:
+    if not info or not info.trade_tick_size:
         return None
-    return lot * SYMBOL_SETTINGS[symbol]["sl"] * pip_value
+    return lot * (sl_distance / info.trade_tick_size) * info.trade_tick_value
 
 
-def risk_reasons(symbol, lot, order_type, price, account, info=None):
-    """Too much money at risk for this account, or not enough free margin."""
-    reasons = []
-    risk = trade_risk(symbol, lot, info)
-    limit = account.balance * MAX_RISK_PER_TRADE_PCT / 100
+def risk_guard_reasons(risk, balance, currency, lot):
+    """Too much money at risk for this balance (pure: used by the backtester too)."""
+    limit = balance * MAX_RISK_PER_TRADE_PCT / 100
     if risk is None:
-        reasons.append("risk_unknown")
-    elif risk > limit:
-        reasons.append(f"risk_too_high ({risk:.2f} > {limit:.2f} {account.currency} "
-                       f"at {lot} lot)")
+        return ["risk_unknown"]
+    if risk > limit:
+        return [f"risk_too_high ({risk:.2f} > {limit:.2f} {currency} at {lot} lot)"]
+    return []
 
+
+def risk_reasons(symbol, lot, sl_distance, order_type, price, account, info=None):
+    """Risk guard plus a live free-margin check."""
+    reasons = risk_guard_reasons(trade_risk(symbol, lot, sl_distance, info),
+                                 account.balance, account.currency, lot)
     margin = mt5.order_calc_margin(order_type, symbol, lot, price)
     if margin is not None and margin > account.margin_free:
         reasons.append(f"insufficient_margin ({margin:.2f} > {account.margin_free:.2f})")
